@@ -251,7 +251,7 @@ for _c in CLASSES:
 def recommend(cls, pct, not_sure):
     cultural, chemical, src = ACTIONS[cls]
     if not_sure:
-        return "NOT SURE: show this leaf to the Krishi Bhavan / KVK agricultural officer before treating.", src
+        return "NOT SURE: show this leaf to the Krishi Bhavan / KVK agricultural officer before treating.", ""
     if is_healthy(cls) or "virus" in cls.lower():
         return cultural, src
     g = grade(pct)
