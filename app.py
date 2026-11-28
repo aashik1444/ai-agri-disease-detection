@@ -71,56 +71,63 @@ with c3:
 # ---------------------------------------------------------------- input
 st.markdown("#### Leaf photo")
 tab_cam, tab_up, tab_sample = st.tabs(["📷 Take photo", "⬆️ Upload image", "🖼️ Sample images"])
-# The most recent input wins: each widget marks itself as the active source when it changes.
-if "active" not in st.session_state:
-    st.session_state.active = None
+# Each tab has its own "Analyse" button. The report is shown only for the photo that was analysed;
+# if that photo is cleared or replaced, the report is hidden until Analyse is pressed again.
+import hashlib
 
 
-def _set_active(name):
-    st.session_state.active = name
+def _digest(data):
+    return hashlib.md5(data).hexdigest()
 
 
 def _sample_changed():
-    _set_active("sample")
     name = st.session_state.get("sample", "(none)")
     for c in core.CROPS:
         if c.lower() in name.lower():
             st.session_state.crop = c
 
 
-inputs = {}
+def analyse_button(src, data, name, key):
+    if st.button("🔍 Analyse this photo", key=key, type="primary", disabled=data is None, width="stretch"):
+        st.session_state.job_n = st.session_state.get("job_n", 0) + 1
+        st.session_state.job = {"src": src, "digest": _digest(data), "bytes": data, "name": name, "n": st.session_state.job_n}
+
+
+current = {}
 with tab_cam:
-    shot = st.camera_input("Point the camera at one leaf and press the button", key="cam",
-                           on_change=_set_active, args=("camera",))
-    if shot is not None:
-        inputs["camera"] = (shot.getvalue(), "camera photo")
+    shot = st.camera_input("Point the camera at one leaf and press the button", key="cam")
+    data = shot.getvalue() if shot is not None else None
+    current["camera"] = data
+    analyse_button("camera", data, "camera photo", "go_cam")
 with tab_up:
-    up = st.file_uploader("Choose a photo (on a phone this also offers 'Take Photo')", type=["jpg", "jpeg", "png", "webp"],
-                          key="upload", on_change=_set_active, args=("upload",))
-    if up is not None:
-        inputs["upload"] = (up.getvalue(), up.name)
+    up = st.file_uploader("Choose a photo (on a phone this also offers 'Take Photo')", type=["jpg", "jpeg", "png", "webp"], key="upload")
+    data = up.getvalue() if up is not None else None
+    current["upload"] = data
+    analyse_button("upload", data, up.name if up is not None else "", "go_up")
 with tab_sample:
     sample_dir = os.path.join(core.HERE, "samples")
     samples = sorted(f for f in os.listdir(sample_dir) if f.lower().endswith((".jpg", ".jpeg", ".png"))) if os.path.isdir(sample_dir) else []
-    if samples:
-        pick = st.selectbox("Example images from the datasets (the crop is set automatically)", ["(none)"] + samples,
-                            key="sample", on_change=_sample_changed)
-        if pick != "(none)":
-            with open(os.path.join(sample_dir, pick), "rb") as fh:
-                inputs["sample"] = (fh.read(), pick)
-    else:
-        st.info("No sample images included.")
+    pick = st.selectbox("Example images from the datasets (the crop is set automatically)", ["(none)"] + samples,
+                        key="sample", on_change=_sample_changed)
+    data = None
+    if pick != "(none)":
+        with open(os.path.join(sample_dir, pick), "rb") as fh:
+            data = fh.read()
+    current["sample"] = data
+    analyse_button("sample", data, pick, "go_sample")
 
-active = st.session_state.active
-if active not in inputs:  # the active input was cleared: fall back to any other input still present
-    active = next((k for k in ("camera", "upload", "sample") if k in inputs), None)
-img_bytes, src_name = inputs[active] if active else (None, None)
-if active:
-    st.caption(f"Analysing: **{src_name}** (the most recent photo you took, uploaded or picked)")
+job = st.session_state.get("job")
+if job is not None:
+    now = current.get(job["src"])
+    if now is None or _digest(now) != job["digest"]:  # the analysed photo was cleared or replaced
+        st.session_state.job = job = None
 
-if img_bytes is None:
-    st.info("Take or upload a photo of a leaf to start.")
+if job is None:
+    st.info("Take a photo, upload one or pick a sample, then press **Analyse this photo**.")
     st.stop()
+
+img_bytes, src_name = job["bytes"], job["name"]
+st.caption(f"Showing the report for: **{src_name}**")
 
 # ---------------------------------------------------------------- analysis
 t0 = time.time()
@@ -225,7 +232,7 @@ st.caption(f"Analysis time: {elapsed:.1f} s")
 # history
 if "history" not in st.session_state:
     st.session_state.history = []
-key = (hash(img_bytes), model_name, crop_first, crop)
+key = (job["n"], model_name, crop_first, crop)
 if not st.session_state.history or st.session_state.history[-1]["_key"] != key:
     st.session_state.history.append({"_key": key, "#": len(st.session_state.history) + 1, "Image": src_name,
                                      "Model": model_name.split(" (")[0], "Crop first": crop if crop_first else "Off",
