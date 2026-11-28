@@ -71,31 +71,52 @@ with c3:
 # ---------------------------------------------------------------- input
 st.markdown("#### Leaf photo")
 tab_cam, tab_up, tab_sample = st.tabs(["📷 Take photo", "⬆️ Upload image", "🖼️ Sample images"])
-img_bytes, src_name = None, None
+# The most recent input wins: each widget marks itself as the active source when it changes.
+if "active" not in st.session_state:
+    st.session_state.active = None
+
+
+def _set_active(name):
+    st.session_state.active = name
+
+
+def _sample_changed():
+    _set_active("sample")
+    name = st.session_state.get("sample", "(none)")
+    for c in core.CROPS:
+        if c.lower() in name.lower():
+            st.session_state.crop = c
+
+
+inputs = {}
 with tab_cam:
-    shot = st.camera_input("Point the camera at one leaf and press the button")
+    shot = st.camera_input("Point the camera at one leaf and press the button", key="cam",
+                           on_change=_set_active, args=("camera",))
     if shot is not None:
-        img_bytes, src_name = shot.getvalue(), "camera photo"
+        inputs["camera"] = (shot.getvalue(), "camera photo")
 with tab_up:
-    up = st.file_uploader("Choose a photo (on a phone this also offers 'Take Photo')", type=["jpg", "jpeg", "png", "webp"])
+    up = st.file_uploader("Choose a photo (on a phone this also offers 'Take Photo')", type=["jpg", "jpeg", "png", "webp"],
+                          key="upload", on_change=_set_active, args=("upload",))
     if up is not None:
-        img_bytes, src_name = up.getvalue(), up.name
+        inputs["upload"] = (up.getvalue(), up.name)
 with tab_sample:
     sample_dir = os.path.join(core.HERE, "samples")
     samples = sorted(f for f in os.listdir(sample_dir) if f.lower().endswith((".jpg", ".jpeg", ".png"))) if os.path.isdir(sample_dir) else []
     if samples:
-        def _sample_crop():
-            name = st.session_state.get("sample", "(none)")
-            for c in core.CROPS:
-                if c.lower() in name.lower():
-                    st.session_state.crop = c
         pick = st.selectbox("Example images from the datasets (the crop is set automatically)", ["(none)"] + samples,
-                            key="sample", on_change=_sample_crop)
+                            key="sample", on_change=_sample_changed)
         if pick != "(none)":
             with open(os.path.join(sample_dir, pick), "rb") as fh:
-                img_bytes, src_name = fh.read(), pick
+                inputs["sample"] = (fh.read(), pick)
     else:
         st.info("No sample images included.")
+
+active = st.session_state.active
+if active not in inputs:  # the active input was cleared: fall back to any other input still present
+    active = next((k for k in ("camera", "upload", "sample") if k in inputs), None)
+img_bytes, src_name = inputs[active] if active else (None, None)
+if active:
+    st.caption(f"Analysing: **{src_name}** (the most recent photo you took, uploaded or picked)")
 
 if img_bytes is None:
     st.info("Take or upload a photo of a leaf to start.")
